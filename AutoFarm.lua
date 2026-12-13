@@ -1,6 +1,6 @@
 --[[
-    AUTO FARM v20 - Volleyball Legends
-    Correção: usa apenas o container Mobile (celular) pra não clicar no Actions escondido.
+    AUTO FARM v21 - Volleyball Legends
+    Debug visual: mostra qual botão o script está apertando.
 ]]
 
 if _G.AutoFarmV18 and _G.AutoFarmV18.Stop then
@@ -43,6 +43,8 @@ local State = {
     lastTap = {},
     charAtual = nil,
     rootAtual = nil,
+    ultimoBotao = "",
+    timerDebug = 0,
 }
 
 local function getBola()
@@ -61,18 +63,14 @@ local function getBola()
     return Workspace:FindFirstChild("BallShadowIndicator")
 end
 
--- Pega o botão CORRETO dependendo do dispositivo
 local function getBotao(nome)
     local gameUI = PG:FindFirstChild("Interface") and PG.Interface:FindFirstChild("Game")
     if not gameUI then return nil end
     local bar = gameUI:FindFirstChild("InGameActionsBar")
     if not bar then return nil end
     
-    -- Se for celular, procura no Mobile. Se não, procura no Actions.
     local isMobile = UserInputService.TouchEnabled
     local container = bar:FindFirstChild(isMobile and "Mobile" or "Actions")
-    
-    -- fallback: se não achou o container principal, tenta o outro
     if not container then
         container = bar:FindFirstChild("Mobile") or bar:FindFirstChild("Actions")
     end
@@ -91,6 +89,10 @@ local function tap(btn, nome)
     local now = tick()
     if State.lastTap[nome] and now - State.lastTap[nome] < CONFIG.TapCooldown then return end
     State.lastTap[nome] = now
+    
+    State.ultimoBotao = nome
+    State.timerDebug = tick() + 0.5 -- mostra na tela por meio segundo
+    
     pcall(function()
         local pos = btn.AbsolutePosition + btn.AbsoluteSize * 0.5
         VirtualUser:CaptureController()
@@ -174,7 +176,6 @@ local function tickAutoFarm()
     local paraMim = (minhaPos - bolaPos).Unit
     local aproximando = bolaVel:Dot(paraMim) > 0
 
-    -- Lógica de prioridade de botões, mas pegando DIRETO do container certo
     if distBola <= CONFIG.HitDistance then
         local bBump = getBotao("Bump")
         local bDive = getBotao("Dive")
@@ -244,7 +245,6 @@ local function Stop()
     end
 end
 
--- GUI toggle
 local function criarGUI()
     local old = PG:FindFirstChild("AutoFarmToggleGUI")
     if old then old:Destroy() end
@@ -256,7 +256,7 @@ local function criarGUI()
     sg.Parent = PG
 
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(0, 110, 0, 44)
+    btn.Size = UDim2.new(0, 130, 0, 44)
     btn.Position = UDim2.new(0, 12, 0, 12)
     btn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
     btn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -268,18 +268,20 @@ local function criarGUI()
     btn.Parent = sg
 
     local function atualizarVisual()
-        if State.ativo then
-            btn.BackgroundColor3 = Color3.fromRGB(0, 170, 80)
-            btn.Text = "AF: ON"
-        else
+        if not State.ativo then
             btn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
             btn.Text = "AF: OFF"
+        elseif State.timerDebug > tick() then
+            btn.BackgroundColor3 = Color3.fromRGB(200, 150, 0) -- laranja
+            btn.Text = State.ultimoBotao
+        else
+            btn.BackgroundColor3 = Color3.fromRGB(0, 170, 80)
+            btn.Text = "AF: ON"
         end
     end
 
     btn.MouseButton1Click:Connect(function()
         if State.ativo then Stop() else Start() end
-        atualizarVisual()
     end)
 
     local drag = Instance.new("TextButton")
@@ -311,16 +313,16 @@ local function criarGUI()
         end
     end)
 
-    return atualizarVisual
+    -- loop só pra atualizar a GUI
+    RunService.RenderStepped:Connect(atualizarVisual)
 end
 
-local atualizarVisual = criarGUI()
+criarGUI()
 
 UserInputService.InputBegan:Connect(function(input, processado)
     if processado then return end
     if input.KeyCode == Enum.KeyCode.K then
         if State.ativo then Stop() else Start() end
-        atualizarVisual()
     end
 end)
 
@@ -330,8 +332,7 @@ _G.AutoFarmV18 = {
     State = State,
     Toggle = function()
         if State.ativo then Stop() else Start() end
-        atualizarVisual()
     end,
 }
 
-print("[AUTO FARM v20] Carregado. Container Mobile priorizado.")
+print("[AUTO FARM v21] Debug ativo. O botão AF vai piscar laranja mostrando qual botão está sendo apertado.")
