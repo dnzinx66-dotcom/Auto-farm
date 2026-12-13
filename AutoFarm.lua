@@ -1,6 +1,6 @@
 --[[
-    AUTO FARM v21 - Volleyball Legends
-    Debug visual: mostra qual botão o script está apertando.
+    AUTO FARM v22 - Volleyball Legends
+    Hook no CreateHitbox: força a ação "Bump" no servidor.
 ]]
 
 if _G.AutoFarmV18 and _G.AutoFarmV18.Stop then
@@ -17,6 +17,7 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 local VirtualUser = game:GetService("VirtualUser")
 local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local LP = Players.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
@@ -91,7 +92,7 @@ local function tap(btn, nome)
     State.lastTap[nome] = now
     
     State.ultimoBotao = nome
-    State.timerDebug = tick() + 0.5 -- mostra na tela por meio segundo
+    State.timerDebug = tick() + 0.5 
     
     pcall(function()
         local pos = btn.AbsolutePosition + btn.AbsoluteSize * 0.5
@@ -101,6 +102,41 @@ local function tap(btn, nome)
         VirtualUser:Button1Up(pos)
     end)
 end
+
+-- ========== HOOK CREATEHITBOX ==========
+local function hookarHitbox()
+    local ok, knit = pcall(function()
+        return ReplicatedStorage.Packages._Index["sleitnick_knit@1.7.0"].knit
+    end)
+    if not ok or not knit then return false end
+    
+    local BallService = knit.Services and knit.Services.BallService
+    local RF = BallService and BallService:FindFirstChild("RF")
+    local CreateHitbox = RF and RF:FindFirstChild("CreateHitbox")
+    
+    if not CreateHitbox then return false end
+    
+    if hookfunction then
+        local old = hookfunction(CreateHitbox.InvokeServer, function(self, ...)
+            local args = {...}
+            local info = {}
+            for i, a in ipairs(args) do
+                info[i] = tostring(a)
+                if type(a) == "string" and a:lower() == "set" then
+                    args[i] = "Bump" -- Força Bump
+                    print("[HOOK] Substituiu 'Set' por 'Bump'")
+                end
+            end
+            print("[HOOK] CreateHitbox args:", table.concat(info, ", "))
+            return old(self, table.unpack(args))
+        end)
+        print("[HOOK] CreateHitbox hookado com sucesso!")
+        return true
+    end
+    return false
+end
+hookarHitbox()
+-- ========================================
 
 local function resetarPersonagem(char)
     State.charAtual = char
@@ -272,7 +308,7 @@ local function criarGUI()
             btn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
             btn.Text = "AF: OFF"
         elseif State.timerDebug > tick() then
-            btn.BackgroundColor3 = Color3.fromRGB(200, 150, 0) -- laranja
+            btn.BackgroundColor3 = Color3.fromRGB(200, 150, 0)
             btn.Text = State.ultimoBotao
         else
             btn.BackgroundColor3 = Color3.fromRGB(0, 170, 80)
@@ -313,7 +349,6 @@ local function criarGUI()
         end
     end)
 
-    -- loop só pra atualizar a GUI
     RunService.RenderStepped:Connect(atualizarVisual)
 end
 
@@ -335,4 +370,4 @@ _G.AutoFarmV18 = {
     end,
 }
 
-print("[AUTO FARM v21] Debug ativo. O botão AF vai piscar laranja mostrando qual botão está sendo apertado.")
+print("[AUTO FARM v22] Hook ativado. O console vai mostrar os args do CreateHitbox.")
