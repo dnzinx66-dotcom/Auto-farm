@@ -1,6 +1,6 @@
 --[[
-    AUTO FARM v28 - Volleyball Legends
-    Movimento Snap (Lerp), Modo de clique separado, UI melhorada.
+    AUTO FARM v30 - Volleyball Legends
+    Ajuste dinâmico de PredictTime baseado no Ping.
 ]]
 
 if _G.AutoFarmV18 and _G.AutoFarmV18.Stop then
@@ -22,25 +22,25 @@ local LP = Players.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
 
 local CONFIG = {
-    FlySpeed       = 120, -- Aumentado para chegar mais rápido
-    SnapSpeed      = 0.4, -- Quanto maior, mais rápido o "teleporte" (0 a 1)
+    FlySpeed       = 120,
+    SnapSpeed      = 0.6,
     SlowRadius     = 15,
     SlowSpeed      = 30,
     HitDistance    = 9,
-    TapCooldown    = 0.1,
+    TapCooldown    = 0.15,
     ScanInterval   = 0.03,
     NetOffset      = 3,
-    PredictTime    = 0.15,
-    DiveDistance   = 20,
-    DiveDeepZ      = 30,
-    SpikeHeight    = 10, 
+    BasePredict    = 0.10, -- Base do tempo de predição (100ms)
+    DiveDistance   = 25,
+    DiveDeepZ      = 25,
+    SpikeHeight    = 8,
 }
 
 local State = {
     modo = "OFF", 
     ultimoModo = "PERSEGUIR",
     autoJoinAtivo = false,
-    modoSnap = false, -- Novo modo de teleporte suave
+    modoSnap = false,
     heartbeatConn = nil,
     charConn = nil,
     meuLadoZ = nil,
@@ -51,9 +51,9 @@ local State = {
     rootAtual = nil,
     emPartida = false,
     lastJoinTry = 0,
+    lastJump = 0,
+    pingAtual = 0,
 }
-
--- (As funções getBola, getBotao, tap, tentarAutoJoin, resetarPersonagem são as mesmas)
 
 local function getBola()
     local cb = Workspace:FindFirstChild("CLIENT_BALL_271")
@@ -155,6 +155,11 @@ local function tickAutoFarm()
     State.lastDt = now
     if dt > 0.5 or dt <= 0 then dt = 0.016 end
 
+    -- Calcula o ping e ajusta o PredictTime
+    local ping = LP:GetNetworkPing() -- Retorna em segundos
+    State.pingAtual = ping
+    local predictTime = CONFIG.BasePredict + (ping / 2) -- Metade do ping de ida e volta
+    
     local char = LP.Character
     if not char then return end
     if char ~= State.charAtual then resetarPersonagem(char); return end
@@ -171,7 +176,7 @@ local function tickAutoFarm()
 
     local bolaPos = bola.Position
     local bolaVel = bola.AssemblyLinearVelocity or Vector3.zero
-    local predPos = bolaPos + bolaVel * CONFIG.PredictTime
+    local predPos = bolaPos + bolaVel * predictTime
 
     local alvoX = predPos.X
     local alvoZ = predPos.Z
@@ -186,16 +191,13 @@ local function tickAutoFarm()
     local bolaNoMeuLado = (bolaPos.Z >= 0 and State.meuLadoZ == 1) or (bolaPos.Z < 0 and State.meuLadoZ == -1)
     local distRede = math.abs(bolaPos.Z)
 
-    -- Movimento: Normal vs Snap (Teleporte Suave)
     if distAlvo > 0.5 then
         local dir = (alvoPos - minhaPos).Unit
         
         if State.modoSnap then
-            -- SNAP: Cola na bola imediatamente com Lerp
             local novaPos = minhaPos:Lerp(alvoPos, CONFIG.SnapSpeed)
             pcall(function() root.CFrame = CFrame.new(novaPos) * (root.CFrame - root.CFrame.Position) end)
         else
-            -- Normal: Voa com velocidade
             local vel = CONFIG.FlySpeed
             if distBola < CONFIG.SlowRadius then vel = CONFIG.SlowSpeed end
             local passo = vel * dt
@@ -212,24 +214,25 @@ local function tickAutoFarm()
         local paraMim = (minhaPos - bolaPos).Unit
         local aproximando = bolaVel:Dot(paraMim) > 0
         local fundoZ = math.abs(bolaPos.Z) > CONFIG.DiveDeepZ
-        local isAtaqueRapido = aproximando and bolaVel.Magnitude > 40
+        local isAtaqueRapido = aproximando and bolaVel.Magnitude > 35
 
-        if not bolaNoMeuLado and distRede < 15 and bolaPos.Y > minhaPos.Y + CONFIG.SpikeHeight then
-            local bBlock = getBotao("Block")
-            if bBlock then tap(bBlock, "Block") end
-        elseif bolaNoMeuLado and distRede < 20 and bolaPos.Y > minhaPos.Y + CONFIG.SpikeHeight then
+        if bolaNoMeuLado and distRede < 25 and bolaPos.Y > minhaPos.Y + CONFIG.SpikeHeight then
+            if now - State.lastJump > 1 and hum:GetState() == Enum.HumanoidStateType.Running then
+                hum.Jump = true
+                State.lastJump = now
+            end
             local bSpike = getBotao("Spike")
             if bSpike then tap(bSpike, "Spike") end
-        elseif distBola <= CONFIG.HitDistance then
-            local bBump = getBotao("Bump")
-            if bBump then tap(bBump, "Bump") end
-        elseif (fundoZ or isAtaqueRapido) and distBola <= CONFIG.DiveDistance and distBola > CONFIG.HitDistance then
+        elseif (fundoZ or isAtaqueRapido) and distBola <= CONFIG.DiveDistance then
             local bDive = getBotao("Dive")
             if bDive then 
                 tap(bDive, "Dive")
                 local dirDive = (Vector3.new(bolaPos.X, minhaPos.Y, bolaPos.Z) - minhaPos).Unit
                 pcall(function() root.CFrame = CFrame.new(minhaPos + dirDive * 15) * (root.CFrame - root.CFrame.Position) end)
             end
+        elseif distBola <= CONFIG.HitDistance then
+            local bBump = getBotao("Bump")
+            if bBump then tap(bBump, "Bump") end
         end
     end
 end
@@ -263,7 +266,7 @@ local function criarGUI()
     sg.Parent = PG
 
     local main = Instance.new("Frame")
-    main.Size = UDim2.new(0, 190, 0, 305) -- Aumentei pra caber o botão Snap
+    main.Size = UDim2.new(0, 190, 0, 330) -- Aumentei pra colocar o texto de ping
     main.Position = UDim2.new(0, 20, 0, 20)
     main.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
     main.BackgroundTransparency = 0.1
@@ -300,7 +303,7 @@ local function criarGUI()
     titulo.Size = UDim2.new(1, -40, 1, 0)
     titulo.Position = UDim2.new(0, 15, 0, 0)
     titulo.BackgroundTransparency = 1
-    titulo.Text = "VOLLEYBALL v28"
+    titulo.Text = "VOLLEYBALL v30"
     titulo.TextColor3 = Color3.fromRGB(230, 230, 250)
     titulo.TextXAlignment = Enum.TextXAlignment.Left
     titulo.Font = Enum.Font.GothamBold
@@ -340,13 +343,13 @@ local function criarGUI()
     content.Parent = main
 
     local layout = Instance.new("UIListLayout")
-    layout.Padding = UDim.new(0, 6) -- Diminuí o padding pra caber mais
+    layout.Padding = UDim.new(0, 6)
     layout.SortOrder = Enum.SortOrder.LayoutOrder
     layout.Parent = content
 
     local function criarBotao(texto, cor, ordem)
         local b = Instance.new("TextButton")
-        b.Size = UDim2.new(1, 0, 0, 32) -- Botões um pouco mais finos
+        b.Size = UDim2.new(1, 0, 0, 32)
         b.BackgroundColor3 = cor
         b.Text = texto
         b.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -363,9 +366,19 @@ local function criarGUI()
 
     local btnFarm = criarBotao("FARM COMPLETO", Color3.fromRGB(65, 65, 80), 1)
     local btnPerseguir = criarBotao("SÓ PERSEGUIR", Color3.fromRGB(65, 65, 80), 2)
-    local btnSnap = criarBotao("MODO SNAP: OFF", Color3.fromRGB(65, 65, 80), 3) -- NOVO BOTÃO
+    local btnSnap = criarBotao("MODO SNAP: OFF", Color3.fromRGB(65, 65, 80), 3)
     local btnAutoJoin = criarBotao("AUTO JOIN: OFF", Color3.fromRGB(65, 65, 80), 4)
     local btnParar = criarBotao("DESLIGAR TUDO", Color3.fromRGB(100, 45, 45), 5)
+    
+    local pingLabel = Instance.new("TextLabel")
+    pingLabel.Size = UDim2.new(1, 0, 0, 15)
+    pingLabel.BackgroundTransparency = 1
+    pingLabel.Text = "Ping: 0ms | Predição: 0.00s"
+    pingLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+    pingLabel.Font = Enum.Font.Gotham
+    pingLabel.TextSize = 10
+    pingLabel.LayoutOrder = 6
+    pingLabel.Parent = content
 
     local function atualizarCores()
         if State.modo == "FARM" then
@@ -380,7 +393,7 @@ local function criarGUI()
         end
         
         if State.modoSnap then
-            btnSnap.BackgroundColor3 = Color3.fromRGB(180, 100, 250) -- Roxo
+            btnSnap.BackgroundColor3 = Color3.fromRGB(180, 100, 250)
             btnSnap.Text = "MODO SNAP: ON"
         else
             btnSnap.BackgroundColor3 = Color3.fromRGB(65, 65, 80)
@@ -402,6 +415,10 @@ local function criarGUI()
             statusLabel.Text = "LOBBY"
             statusLabel.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
         end
+        
+        local pingMs = math.floor(State.pingAtual * 1000)
+        local predict = CONFIG.BasePredict + (State.pingAtual / 2)
+        pingLabel.Text = string.format("Ping: %dms | Predição: %.2fs", pingMs, predict)
     end
 
     btnFarm.MouseButton1Click:Connect(function()
@@ -437,7 +454,7 @@ local function criarGUI()
             topCorner.CornerRadius = UDim.new(0, 10)
         else
             content.Visible = true
-            main.Size = UDim2.new(0, 190, 0, 305)
+            main.Size = UDim2.new(0, 190, 0, 330)
             btnMin.Text = "-"
         end
     end)
@@ -477,4 +494,4 @@ _G.AutoFarmV18 = {
     State = State,
 }
 
-print("[AUTO FARM v28] Modo Snap (Teleporte Suave) adicionado.")
+print("[AUTO FARM v30] Ajuste de timing dinâmico com base no Ping ativado.")
