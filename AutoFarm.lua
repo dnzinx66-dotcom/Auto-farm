@@ -1,6 +1,6 @@
 --[[
-    AUTO FARM v27 - Volleyball Legends
-    Foco em pontuar: Spike, Block e Recepção. Maximiza XP por ação.
+    AUTO FARM v28 - Volleyball Legends
+    Movimento Snap (Lerp), Modo de clique separado, UI melhorada.
 ]]
 
 if _G.AutoFarmV18 and _G.AutoFarmV18.Stop then
@@ -22,23 +22,25 @@ local LP = Players.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
 
 local CONFIG = {
-    FlySpeed       = 80,
-    SlowRadius     = 12,
-    SlowSpeed      = 20,
+    FlySpeed       = 120, -- Aumentado para chegar mais rápido
+    SnapSpeed      = 0.4, -- Quanto maior, mais rápido o "teleporte" (0 a 1)
+    SlowRadius     = 15,
+    SlowSpeed      = 30,
     HitDistance    = 9,
     TapCooldown    = 0.1,
     ScanInterval   = 0.03,
     NetOffset      = 3,
-    PredictTime    = 0.12,
+    PredictTime    = 0.15,
     DiveDistance   = 20,
     DiveDeepZ      = 30,
-    SpikeHeight    = 10, -- Bola acima disso é considerada alta pra Spike
+    SpikeHeight    = 10, 
 }
 
 local State = {
     modo = "OFF", 
     ultimoModo = "PERSEGUIR",
     autoJoinAtivo = false,
+    modoSnap = false, -- Novo modo de teleporte suave
     heartbeatConn = nil,
     charConn = nil,
     meuLadoZ = nil,
@@ -50,6 +52,8 @@ local State = {
     emPartida = false,
     lastJoinTry = 0,
 }
+
+-- (As funções getBola, getBotao, tap, tentarAutoJoin, resetarPersonagem são as mesmas)
 
 local function getBola()
     local cb = Workspace:FindFirstChild("CLIENT_BALL_271")
@@ -182,16 +186,23 @@ local function tickAutoFarm()
     local bolaNoMeuLado = (bolaPos.Z >= 0 and State.meuLadoZ == 1) or (bolaPos.Z < 0 and State.meuLadoZ == -1)
     local distRede = math.abs(bolaPos.Z)
 
-    local vel = CONFIG.FlySpeed
-    if distBola < CONFIG.SlowRadius then vel = CONFIG.SlowSpeed end
-
-    -- Movimento padrão
+    -- Movimento: Normal vs Snap (Teleporte Suave)
     if distAlvo > 0.5 then
         local dir = (alvoPos - minhaPos).Unit
-        local passo = vel * dt
-        if passo > distAlvo then passo = distAlvo end
-        local novaPos = minhaPos + dir * passo
-        pcall(function() root.CFrame = CFrame.new(novaPos) * (root.CFrame - root.CFrame.Position) end)
+        
+        if State.modoSnap then
+            -- SNAP: Cola na bola imediatamente com Lerp
+            local novaPos = minhaPos:Lerp(alvoPos, CONFIG.SnapSpeed)
+            pcall(function() root.CFrame = CFrame.new(novaPos) * (root.CFrame - root.CFrame.Position) end)
+        else
+            -- Normal: Voa com velocidade
+            local vel = CONFIG.FlySpeed
+            if distBola < CONFIG.SlowRadius then vel = CONFIG.SlowSpeed end
+            local passo = vel * dt
+            if passo > distAlvo then passo = distAlvo end
+            local novaPos = minhaPos + dir * passo
+            pcall(function() root.CFrame = CFrame.new(novaPos) * (root.CFrame - root.CFrame.Position) end)
+        end
     end
 
     if State.modo == "FARM" then
@@ -203,22 +214,15 @@ local function tickAutoFarm()
         local fundoZ = math.abs(bolaPos.Z) > CONFIG.DiveDeepZ
         local isAtaqueRapido = aproximando and bolaVel.Magnitude > 40
 
-        -- Lógica de Pontuação (Spike / Block)
         if not bolaNoMeuLado and distRede < 15 and bolaPos.Y > minhaPos.Y + CONFIG.SpikeHeight then
-            -- Bloqueio: bola no lado inimigo, perto da rede e alta
             local bBlock = getBotao("Block")
             if bBlock then tap(bBlock, "Block") end
-            
         elseif bolaNoMeuLado and distRede < 20 and bolaPos.Y > minhaPos.Y + CONFIG.SpikeHeight then
-            -- Spike: bola no meu lado, perto da rede e alta
             local bSpike = getBotao("Spike")
             if bSpike then tap(bSpike, "Spike") end
-            
-        -- Lógica de Defesa (Bump / Dive)
         elseif distBola <= CONFIG.HitDistance then
             local bBump = getBotao("Bump")
             if bBump then tap(bBump, "Bump") end
-            
         elseif (fundoZ or isAtaqueRapido) and distBola <= CONFIG.DiveDistance and distBola > CONFIG.HitDistance then
             local bDive = getBotao("Dive")
             if bDive then 
@@ -259,7 +263,7 @@ local function criarGUI()
     sg.Parent = PG
 
     local main = Instance.new("Frame")
-    main.Size = UDim2.new(0, 190, 0, 260)
+    main.Size = UDim2.new(0, 190, 0, 305) -- Aumentei pra caber o botão Snap
     main.Position = UDim2.new(0, 20, 0, 20)
     main.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
     main.BackgroundTransparency = 0.1
@@ -296,11 +300,11 @@ local function criarGUI()
     titulo.Size = UDim2.new(1, -40, 1, 0)
     titulo.Position = UDim2.new(0, 15, 0, 0)
     titulo.BackgroundTransparency = 1
-    titulo.Text = "VOLLEYBALL FARM v27"
+    titulo.Text = "VOLLEYBALL v28"
     titulo.TextColor3 = Color3.fromRGB(230, 230, 250)
     titulo.TextXAlignment = Enum.TextXAlignment.Left
     titulo.Font = Enum.Font.GothamBold
-    titulo.TextSize = 12
+    titulo.TextSize = 13
     titulo.Parent = topBar
 
     local statusLabel = Instance.new("TextLabel")
@@ -336,18 +340,18 @@ local function criarGUI()
     content.Parent = main
 
     local layout = Instance.new("UIListLayout")
-    layout.Padding = UDim.new(0, 8)
+    layout.Padding = UDim.new(0, 6) -- Diminuí o padding pra caber mais
     layout.SortOrder = Enum.SortOrder.LayoutOrder
     layout.Parent = content
 
     local function criarBotao(texto, cor, ordem)
         local b = Instance.new("TextButton")
-        b.Size = UDim2.new(1, 0, 0, 35)
+        b.Size = UDim2.new(1, 0, 0, 32) -- Botões um pouco mais finos
         b.BackgroundColor3 = cor
         b.Text = texto
         b.TextColor3 = Color3.fromRGB(255, 255, 255)
         b.Font = Enum.Font.GothamBold
-        b.TextSize = 13
+        b.TextSize = 12
         b.LayoutOrder = ordem
         b.BorderSizePixel = 0
         b.Parent = content
@@ -359,8 +363,9 @@ local function criarGUI()
 
     local btnFarm = criarBotao("FARM COMPLETO", Color3.fromRGB(65, 65, 80), 1)
     local btnPerseguir = criarBotao("SÓ PERSEGUIR", Color3.fromRGB(65, 65, 80), 2)
-    local btnAutoJoin = criarBotao("AUTO JOIN: OFF", Color3.fromRGB(65, 65, 80), 3)
-    local btnParar = criarBotao("DESLIGAR TUDO", Color3.fromRGB(100, 45, 45), 4)
+    local btnSnap = criarBotao("MODO SNAP: OFF", Color3.fromRGB(65, 65, 80), 3) -- NOVO BOTÃO
+    local btnAutoJoin = criarBotao("AUTO JOIN: OFF", Color3.fromRGB(65, 65, 80), 4)
+    local btnParar = criarBotao("DESLIGAR TUDO", Color3.fromRGB(100, 45, 45), 5)
 
     local function atualizarCores()
         if State.modo == "FARM" then
@@ -373,6 +378,15 @@ local function criarGUI()
             btnFarm.BackgroundColor3 = Color3.fromRGB(65, 65, 80)
             btnPerseguir.BackgroundColor3 = Color3.fromRGB(65, 65, 80)
         end
+        
+        if State.modoSnap then
+            btnSnap.BackgroundColor3 = Color3.fromRGB(180, 100, 250) -- Roxo
+            btnSnap.Text = "MODO SNAP: ON"
+        else
+            btnSnap.BackgroundColor3 = Color3.fromRGB(65, 65, 80)
+            btnSnap.Text = "MODO SNAP: OFF"
+        end
+        
         if State.autoJoinAtivo then
             btnAutoJoin.BackgroundColor3 = Color3.fromRGB(200, 150, 0)
             btnAutoJoin.Text = "AUTO JOIN: ON"
@@ -380,6 +394,7 @@ local function criarGUI()
             btnAutoJoin.BackgroundColor3 = Color3.fromRGB(65, 65, 80)
             btnAutoJoin.Text = "AUTO JOIN: OFF"
         end
+        
         if State.emPartida then
             statusLabel.Text = "EM JOGO"
             statusLabel.BackgroundColor3 = Color3.fromRGB(0, 150, 80)
@@ -395,6 +410,10 @@ local function criarGUI()
     end)
     btnPerseguir.MouseButton1Click:Connect(function()
         if State.modo == "PERSEGUIR" then MudarModo("OFF") else MudarModo("PERSEGUIR") end
+        atualizarCores()
+    end)
+    btnSnap.MouseButton1Click:Connect(function()
+        State.modoSnap = not State.modoSnap
         atualizarCores()
     end)
     btnAutoJoin.MouseButton1Click:Connect(function()
@@ -418,7 +437,7 @@ local function criarGUI()
             topCorner.CornerRadius = UDim.new(0, 10)
         else
             content.Visible = true
-            main.Size = UDim2.new(0, 190, 0, 260)
+            main.Size = UDim2.new(0, 190, 0, 305)
             btnMin.Text = "-"
         end
     end)
@@ -458,4 +477,4 @@ _G.AutoFarmV18 = {
     State = State,
 }
 
-print("[AUTO FARM v27] Lógica de Pontuação adicionada (Spike/Block).")
+print("[AUTO FARM v28] Modo Snap (Teleporte Suave) adicionado.")
