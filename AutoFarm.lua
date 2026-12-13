@@ -1,6 +1,6 @@
 --[[
-    AUTO FARM v32 - Volleyball Legends
-    MODO TURBINADO: Voa pra cima da bola, gira e spamma Set/Bump.
+    AUTO FARM v34 - Volleyball Legends
+    Mortal (eixo X), voa com física até a bola e spamma Set com delay de clique.
 ]]
 
 if _G.AutoFarmV18 and _G.AutoFarmV18.Stop then
@@ -17,15 +17,15 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 local VirtualUser = game:GetService("VirtualUser")
 local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local LP = Players.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
 
 local CONFIG = {
-    FlySpeed       = 200, -- Velocidade da física
-    SnapSpeed      = 1,   -- 1 = Cola instantaneamente
-    SpamDelay      = 0.05,-- Tempo entre apertos de botão
-    SpinSpeed      = 50,  -- Velocidade da rotação maluca
+    Speed          = 120,
+    SpinSpeed      = 12, -- Mortal (eixo X)
+    SpamDelay      = 0.08,
 }
 
 local State = {
@@ -35,80 +35,84 @@ local State = {
     spamThread = nil,
     charAtual = nil,
     rootAtual = nil,
-    spinVel = nil,
+    bv = nil,
+    bav = nil,
+    ballRf = nil,
 }
 
 local function getBola()
     local cb = Workspace:FindFirstChild("CLIENT_BALL_271")
     if cb then
-        local melhor, melhorScore = nil, -1
         for _, d in ipairs(cb:GetDescendants()) do
-            if d:IsA("BasePart") then
-                local score = d.Size.Magnitude
-                if d.Name:lower():find("ball") then score = score + 1000 end
-                if score > melhorScore then melhorScore = score; melhor = d end
-            end
+            if d:IsA("BasePart") and d.Name:lower():find("ball") then return d end
         end
-        if melhor then return melhor end
+        for _, d in ipairs(cb:GetDescendants()) do
+            if d:IsA("BasePart") then return d end
+        end
     end
     return Workspace:FindFirstChild("BallShadowIndicator")
 end
 
-local function getBotao(nome)
-    local gameUI = PG:FindFirstChild("Interface") and PG.Interface:FindFirstChild("Game")
-    if not gameUI then return nil end
-    local bar = gameUI:FindFirstChild("InGameActionsBar")
-    if not bar then return nil end
-    local isMobile = UserInputService.TouchEnabled
-    local container = bar:FindFirstChild(isMobile and "Mobile" or "Actions")
-    if not container then container = bar:FindFirstChild("Mobile") or bar:FindFirstChild("Actions") end
-    if container then
-        local b = container:FindFirstChild(nome)
-        if b and b:IsA("GuiButton") and b.Visible and b.AbsoluteSize.Magnitude > 0 then return b end
-    end
-    return nil
-end
-
-local function tap(btn)
-    if not btn then return end
-    pcall(function()
-        local pos = btn.AbsolutePosition + btn.AbsoluteSize * 0.5
-        VirtualUser:CaptureController()
-        VirtualUser:Button1Down(pos)
-        task.wait(0.01)
-        VirtualUser:Button1Up(pos)
-    end)
-end
-
--- Thread de SPAM
-local function loopSpam()
-    while State.ativo do
-        if LP:GetAttribute("Gameplay_InGame") == true then
-            local bSet = getBotao("Set")
-            local bBump = getBotao("Bump")
-            local bSpike = getBotao("Spike") -- Tenta o Spike também, vai que cola
-            
-            -- Spamma tudo ao mesmo tempo que estiver visível
-            if bBump then task.spawn(function() tap(bBump) end) end
-            if bSet then task.spawn(function() tap(bSet) end) end
-            if bSpike then task.spawn(function() tap(bSpike) end) end
-        end
-        task.wait(CONFIG.SpamDelay)
-    end
+local function getRemote()
+    local knit = ReplicatedStorage:FindFirstChild("Packages") 
+        and ReplicatedStorage.Packages:FindFirstChild("_Index") 
+        and ReplicatedStorage.Packages._Index:FindFirstChild("sleitnick_knit@1.7.0")
+        and ReplicatedStorage.Packages._Index["sleitnick_knit@1.7.0"].knit
+    if not knit then return nil end
+    local BS = knit:FindFirstChild("Services") and knit.Services:FindFirstChild("BallService")
+    local RF = BS and BS:FindFirstChild("RF")
+    return RF and RF:FindFirstChild("CreateHitbox")
 end
 
 local function resetarPersonagem(char)
     State.charAtual = char
     State.rootAtual = char:WaitForChild("HumanoidRootPart", 5)
     if State.rootAtual then 
-        pcall(function() State.rootAtual.CanCollide = false end) 
-        -- Adiciona rotação maluca (girar igual pião)
-        if State.spinVel then State.spinVel:Destroy() end
+        State.rootAtual.CanCollide = false 
+        State.rootAtual.Anchored = false
+        
+        if State.bv then State.bv:Destroy() end
+        local bv = Instance.new("BodyVelocity")
+        bv.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+        bv.Velocity = Vector3.zero
+        bv.Parent = State.rootAtual
+        State.bv = bv
+        
+        if State.bav then State.bav:Destroy() end
         local bav = Instance.new("BodyAngularVelocity")
-        bav.AngularVelocity = Vector3.new(0, CONFIG.SpinSpeed, 0)
+        bav.AngularVelocity = Vector3.new(CONFIG.SpinSpeed, 0, 0) -- Giro no eixo X (mortal)
         bav.MaxTorque = Vector3.new(1e6, 1e6, 1e6)
         bav.Parent = State.rootAtual
-        State.spinVel = bav
+        State.bav = bav
+    end
+end
+
+local function loopSpam()
+    while State.ativo do
+        if LP:GetAttribute("Gameplay_InGame") == true then
+            -- 1. Tenta spammar o Remote
+            if State.ballRf then
+                pcall(function() State.ballRf:InvokeServer("Set") end)
+            end
+            
+            -- 2. Spamma o botão Set na tela
+            local gameUI = PG:FindFirstChild("Interface") and PG.Interface:FindFirstChild("Game")
+            local bar = gameUI and gameUI:FindFirstChild("InGameActionsBar")
+            local mobile = bar and bar:FindFirstChild("Mobile")
+            if mobile then
+                local bSet = mobile:FindFirstChild("Set")
+                if bSet and bSet.Visible and bSet.AbsoluteSize.Magnitude > 0 then 
+                    pcall(function()
+                        local pos = bSet.AbsolutePosition + bSet.AbsoluteSize * 0.5
+                        VirtualUser:CaptureController()
+                        VirtualUser:Button1Down(pos)
+                        task.wait(0.01) -- Delay essencial pro Roblox registrar o clique
+                        VirtualUser:Button1Up(pos)
+                    end)
+                end
+            end
+        end
+        task.wait(CONFIG.SpamDelay)
     end
 end
 
@@ -121,38 +125,32 @@ local function tickAutoFarm()
     if char ~= State.charAtual then resetarPersonagem(char); return end
 
     local root = State.rootAtual
-    if not root or not root.Parent then return end
+    if not root or not root.Parent or not State.bv then return end
 
     local bola = getBola()
     if not bola then return end
 
-    -- Voa DIRETO pra bola (sem respeitar rede ou lado)
     local bolaPos = bola.Position
     local minhaPos = root.Position
     local dist = (bolaPos - minhaPos).Magnitude
-
-    if dist > 1 then
+    
+    if dist > 2 then
         local dir = (bolaPos - minhaPos).Unit
-        -- Arranca na velocidade da luz
-        local novaPos = minhaPos + dir * (CONFIG.FlySpeed * (1/60)) 
-        pcall(function()
-            -- Usa CFrame pra teleportar suavemente
-            root.CFrame = CFrame.new(novaPos) * (root.CFrame - root.CFrame.Position)
-        end)
+        State.bv.Velocity = dir * CONFIG.Speed
+    else
+        State.bv.Velocity = Vector3.zero
     end
 end
 
 local function Start()
     if State.ativo then return end
     State.ativo = true
+    State.ballRf = getRemote()
     
     local char = LP.Character
     if char then resetarPersonagem(char) end
-
-    State.charConn = LP.CharacterAdded:Connect(function(c)
-        resetarPersonagem(c)
-    end)
-
+    State.charConn = LP.CharacterAdded:Connect(function(c) resetarPersonagem(c) end)
+    
     State.heartbeatConn = RunService.Heartbeat:Connect(tickAutoFarm)
     State.spamThread = task.spawn(loopSpam)
 end
@@ -161,11 +159,15 @@ local function Stop()
     State.ativo = false
     if State.heartbeatConn then State.heartbeatConn:Disconnect(); State.heartbeatConn = nil end
     if State.charConn then State.charConn:Disconnect(); State.charConn = nil end
-    if State.spinVel then State.spinVel:Destroy(); State.spinVel = nil end
-    if State.rootAtual then pcall(function() State.rootAtual.CanCollide = true end) end
+    if State.bv then State.bv:Destroy(); State.bv = nil end
+    if State.bav then State.bav:Destroy(); State.bav = nil end
+    if State.rootAtual then 
+        State.rootAtual.CanCollide = true 
+        State.rootAtual.CFrame = CFrame.new(State.rootAtual.Position + Vector3.new(0, 5, 0)) 
+    end
 end
 
--- UI Simples
+-- UI
 local sg = Instance.new("ScreenGui")
 sg.Name = "AutoFarmToggleGUI"
 sg.ResetOnSpawn = false
@@ -175,7 +177,7 @@ local btn = Instance.new("TextButton")
 btn.Size = UDim2.new(0, 150, 0, 50)
 btn.Position = UDim2.new(0, 20, 0, 20)
 btn.BackgroundColor3 = Color3.fromRGB(150, 50, 200)
-btn.Text = "MODO TURBINADO: OFF"
+btn.Text = "MORTAL SPAM: OFF"
 btn.TextColor3 = Color3.fromRGB(255, 255, 255)
 btn.Font = Enum.Font.GothamBold
 btn.TextSize = 14
@@ -188,11 +190,11 @@ corner.Parent = btn
 btn.MouseButton1Click:Connect(function()
     if State.ativo then
         Stop()
-        btn.Text = "MODO TURBINADO: OFF"
+        btn.Text = "MORTAL SPAM: OFF"
         btn.BackgroundColor3 = Color3.fromRGB(150, 50, 200)
     else
         Start()
-        btn.Text = "MODO TURBINADO: ON"
+        btn.Text = "MORTAL SPAM: ON"
         btn.BackgroundColor3 = Color3.fromRGB(0, 200, 100)
     end
 end)
