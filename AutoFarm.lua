@@ -1,6 +1,6 @@
 --[[
-    AUTO FARM v24 - Volleyball Legends
-    UI com dois modos: Farm Completo e Só Perseguir.
+    AUTO FARM v27 - Volleyball Legends
+    Foco em pontuar: Spike, Block e Recepção. Maximiza XP por ação.
 ]]
 
 if _G.AutoFarmV18 and _G.AutoFarmV18.Stop then
@@ -22,28 +22,33 @@ local LP = Players.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
 
 local CONFIG = {
-    FlySpeed     = 80,
-    SlowRadius   = 12,
-    SlowSpeed    = 20,
-    HitDistance  = 9,
-    TapCooldown  = 0.1,
-    ScanInterval = 0.03,
-    NetOffset    = 3,
-    PredictTime  = 0.12,
+    FlySpeed       = 80,
+    SlowRadius     = 12,
+    SlowSpeed      = 20,
+    HitDistance    = 9,
+    TapCooldown    = 0.1,
+    ScanInterval   = 0.03,
+    NetOffset      = 3,
+    PredictTime    = 0.12,
+    DiveDistance   = 20,
+    DiveDeepZ      = 30,
+    SpikeHeight    = 10, -- Bola acima disso é considerada alta pra Spike
 }
 
 local State = {
-    ativo = false,
-    modo = "OFF", -- "OFF", "FARM", "PERSEGUIR"
+    modo = "OFF", 
+    ultimoModo = "PERSEGUIR",
+    autoJoinAtivo = false,
     heartbeatConn = nil,
     charConn = nil,
-    serveAtivo = false,
     meuLadoZ = nil,
     lastScan = 0,
     lastDt = tick(),
     lastTap = {},
     charAtual = nil,
     rootAtual = nil,
+    emPartida = false,
+    lastJoinTry = 0,
 }
 
 local function getBola()
@@ -67,16 +72,12 @@ local function getBotao(nome)
     if not gameUI then return nil end
     local bar = gameUI:FindFirstChild("InGameActionsBar")
     if not bar then return nil end
-    
     local isMobile = UserInputService.TouchEnabled
     local container = bar:FindFirstChild(isMobile and "Mobile" or "Actions")
     if not container then container = bar:FindFirstChild("Mobile") or bar:FindFirstChild("Actions") end
-    
     if container then
         local b = container:FindFirstChild(nome)
-        if b and b:IsA("GuiButton") and b.Visible and b.AbsoluteSize.Magnitude > 0 then
-            return b
-        end
+        if b and b:IsA("GuiButton") and b.Visible and b.AbsoluteSize.Magnitude > 0 then return b end
     end
     return nil
 end
@@ -95,6 +96,28 @@ local function tap(btn, nome)
     end)
 end
 
+local function tentarAutoJoin()
+    if not State.autoJoinAtivo or tick() - State.lastJoinTry < 2 then return end
+    State.lastJoinTry = tick()
+    local interfaceGui = PG:FindFirstChild("Interface")
+    if not interfaceGui then return end
+    local targets = {"Play", "PlayButton", "Queue", "QueueButton", "Jogar", "Entrar", "Start"}
+    for _, gui in ipairs(interfaceGui:GetDescendants()) do
+        if gui:IsA("GuiButton") and gui.Visible and gui.Active then
+            for _, t in ipairs(targets) do
+                if gui.Name:lower():find(t:lower()) or (gui:IsA("TextButton") and gui.Text:lower():find(t:lower())) then
+                    local pos = gui.AbsolutePosition + gui.AbsoluteSize * 0.5
+                    VirtualUser:CaptureController()
+                    VirtualUser:Button1Down(pos)
+                    task.wait(0.05)
+                    VirtualUser:Button1Up(pos)
+                    return
+                end
+            end
+        end
+    end
+end
+
 local function resetarPersonagem(char)
     State.charAtual = char
     State.rootAtual = char:WaitForChild("HumanoidRootPart", 5)
@@ -102,13 +125,26 @@ local function resetarPersonagem(char)
     State.lastTap = {}
     State.lastScan = 0
     State.lastDt = tick()
-    if State.rootAtual then
-        pcall(function() State.rootAtual.CanCollide = true end)
-    end
+    if State.rootAtual then pcall(function() State.rootAtual.CanCollide = true end) end
 end
 
 local function tickAutoFarm()
-    if State.modo == "OFF" then return end
+    local emPartidaAgora = LP:GetAttribute("Gameplay_InGame") == true
+    
+    if emPartidaAgora ~= State.emPartida then
+        State.emPartida = emPartidaAgora
+        if State.emPartida then
+            if State.modo == "OFF" and State.ultimoModo ~= "OFF" then MudarModo(State.ultimoModo) end
+        else
+            if State.modo ~= "OFF" then
+                State.ultimoModo = State.modo
+                MudarModo("OFF")
+            end
+            if State.autoJoinAtivo then task.spawn(tentarAutoJoin) end
+        end
+    end
+
+    if not State.emPartida or State.modo == "OFF" then return end
 
     local now = tick()
     local dt = now - State.lastDt
@@ -117,21 +153,14 @@ local function tickAutoFarm()
 
     local char = LP.Character
     if not char then return end
-    if char ~= State.charAtual then
-        resetarPersonagem(char)
-        return
-    end
+    if char ~= State.charAtual then resetarPersonagem(char); return end
 
     local root = State.rootAtual
     local hum = char:FindFirstChildOfClass("Humanoid")
     if not root or not root.Parent or not hum then return end
 
-    if not State.meuLadoZ then
-        State.meuLadoZ = root.Position.Z >= 0 and 1 or -1
-    end
-    if root.CanCollide == false then
-        pcall(function() root.CanCollide = true end)
-    end
+    if not State.meuLadoZ then State.meuLadoZ = root.Position.Z >= 0 and 1 or -1 end
+    if root.CanCollide == false then pcall(function() root.CanCollide = true end) end
 
     local bola = getBola()
     if not bola then return end
@@ -149,18 +178,20 @@ local function tickAutoFarm()
     local alvoPos = Vector3.new(alvoX, minhaPos.Y, alvoZ)
     local distAlvo = (alvoPos - minhaPos).Magnitude
     local distBola = (bolaPos - minhaPos).Magnitude
+    
+    local bolaNoMeuLado = (bolaPos.Z >= 0 and State.meuLadoZ == 1) or (bolaPos.Z < 0 and State.meuLadoZ == -1)
+    local distRede = math.abs(bolaPos.Z)
 
     local vel = CONFIG.FlySpeed
     if distBola < CONFIG.SlowRadius then vel = CONFIG.SlowSpeed end
 
+    -- Movimento padrão
     if distAlvo > 0.5 then
         local dir = (alvoPos - minhaPos).Unit
         local passo = vel * dt
         if passo > distAlvo then passo = distAlvo end
         local novaPos = minhaPos + dir * passo
-        pcall(function()
-            root.CFrame = CFrame.new(novaPos) * (root.CFrame - root.CFrame.Position)
-        end)
+        pcall(function() root.CFrame = CFrame.new(novaPos) * (root.CFrame - root.CFrame.Position) end)
     end
 
     if State.modo == "FARM" then
@@ -169,76 +200,54 @@ local function tickAutoFarm()
 
         local paraMim = (minhaPos - bolaPos).Unit
         local aproximando = bolaVel:Dot(paraMim) > 0
+        local fundoZ = math.abs(bolaPos.Z) > CONFIG.DiveDeepZ
+        local isAtaqueRapido = aproximando and bolaVel.Magnitude > 40
 
-        if distBola <= CONFIG.HitDistance then
-            local bBump = getBotao("Bump")
-            local bDive = getBotao("Dive")
-            local bSet  = getBotao("Set")
+        -- Lógica de Pontuação (Spike / Block)
+        if not bolaNoMeuLado and distRede < 15 and bolaPos.Y > minhaPos.Y + CONFIG.SpikeHeight then
+            -- Bloqueio: bola no lado inimigo, perto da rede e alta
+            local bBlock = getBotao("Block")
+            if bBlock then tap(bBlock, "Block") end
             
-            if bBump then tap(bBump, "Bump")
-            elseif bDive then tap(bDive, "Dive")
-            elseif bSet then tap(bSet, "Set") end
-        elseif aproximando and distBola <= CONFIG.HitDistance * 1.8 then
+        elseif bolaNoMeuLado and distRede < 20 and bolaPos.Y > minhaPos.Y + CONFIG.SpikeHeight then
+            -- Spike: bola no meu lado, perto da rede e alta
+            local bSpike = getBotao("Spike")
+            if bSpike then tap(bSpike, "Spike") end
+            
+        -- Lógica de Defesa (Bump / Dive)
+        elseif distBola <= CONFIG.HitDistance then
             local bBump = getBotao("Bump")
             if bBump then tap(bBump, "Bump") end
+            
+        elseif (fundoZ or isAtaqueRapido) and distBola <= CONFIG.DiveDistance and distBola > CONFIG.HitDistance then
+            local bDive = getBotao("Dive")
+            if bDive then 
+                tap(bDive, "Dive")
+                local dirDive = (Vector3.new(bolaPos.X, minhaPos.Y, bolaPos.Z) - minhaPos).Unit
+                pcall(function() root.CFrame = CFrame.new(minhaPos + dirDive * 15) * (root.CFrame - root.CFrame.Position) end)
+            end
         end
     end
-end
-
-local function loopSaque()
-    State.serveAtivo = true
-    while State.modo == "FARM" and State.serveAtivo do
-        task.wait(0.5)
-        if State.modo ~= "FARM" then break end
-        local gameUI = PG:FindFirstChild("Interface") and PG.Interface:FindFirstChild("Game")
-        local serve = gameUI and gameUI:FindFirstChild("ServeBallBtn")
-        if serve and serve.Visible then
-            local pos = serve.AbsolutePosition + serve.AbsoluteSize * 0.5
-            pcall(function()
-                VirtualUser:CaptureController()
-                VirtualUser:Button1Down(pos)
-                task.wait(0.02)
-                VirtualUser:Button1Up(pos)
-            end)
-        end
-    end
-    State.serveAtivo = false
 end
 
 local function MudarModo(novoModo)
     State.modo = novoModo
-    
     if novoModo ~= "OFF" then
+        State.ultimoModo = novoModo
         State.lastDt = tick()
         State.meuLadoZ = nil
         State.lastTap = {}
-        
         local char = LP.Character
         if char then resetarPersonagem(char) end
-        
-        if not State.heartbeatConn then
-            State.heartbeatConn = RunService.Heartbeat:Connect(tickAutoFarm)
-        end
-        if not State.charConn then
-            State.charConn = LP.CharacterAdded:Connect(function(c)
-                resetarPersonagem(c)
-            end)
-        end
-        
-        if novoModo == "FARM" and not State.serveAtivo then
-            task.spawn(loopSaque)
-        end
+        if not State.heartbeatConn then State.heartbeatConn = RunService.Heartbeat:Connect(tickAutoFarm) end
+        if not State.charConn then State.charConn = LP.CharacterAdded:Connect(function(c) resetarPersonagem(c) end) end
     else
         if State.heartbeatConn then State.heartbeatConn:Disconnect(); State.heartbeatConn = nil end
         if State.charConn then State.charConn:Disconnect(); State.charConn = nil end
-        State.serveAtivo = false
-        if State.rootAtual then
-            pcall(function() State.rootAtual.CanCollide = true end)
-        end
+        if State.rootAtual then pcall(function() State.rootAtual.CanCollide = true end) end
     end
 end
 
--- ========== INTERFACE BONITA ==========
 local function criarGUI()
     local old = PG:FindFirstChild("AutoFarmToggleGUI")
     if old then old:Destroy() end
@@ -250,70 +259,79 @@ local function criarGUI()
     sg.Parent = PG
 
     local main = Instance.new("Frame")
-    main.Size = UDim2.new(0, 180, 0, 190)
+    main.Size = UDim2.new(0, 190, 0, 260)
     main.Position = UDim2.new(0, 20, 0, 20)
-    main.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+    main.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+    main.BackgroundTransparency = 0.1
     main.BorderSizePixel = 0
     main.Active = true
     main.Parent = sg
 
     local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 8)
+    corner.CornerRadius = UDim.new(0, 10)
     corner.Parent = main
 
     local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(60, 60, 80)
-    stroke.Thickness = 2
+    stroke.Color = Color3.fromRGB(80, 80, 110)
+    stroke.Thickness = 1.5
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
     stroke.Parent = main
 
-    -- Barra de Título (Arrastar)
     local topBar = Instance.new("Frame")
     topBar.Size = UDim2.new(1, 0, 0, 35)
-    topBar.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+    topBar.BackgroundColor3 = Color3.fromRGB(28, 28, 38)
     topBar.BorderSizePixel = 0
     topBar.Parent = main
-    
     local topCorner = Instance.new("UICorner")
-    topCorner.CornerRadius = UDim.new(0, 8)
+    topCorner.CornerRadius = UDim.new(0, 10)
     topCorner.Parent = topBar
-
     local topFix = Instance.new("Frame")
     topFix.Size = UDim2.new(1, 0, 0, 10)
     topFix.Position = UDim2.new(0, 0, 1, -10)
-    topFix.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+    topFix.BackgroundColor3 = Color3.fromRGB(28, 28, 38)
     topFix.BorderSizePixel = 0
     topFix.Parent = topBar
 
     local titulo = Instance.new("TextLabel")
-    titulo.Size = UDim2.new(1, -10, 1, 0)
-    titulo.Position = UDim2.new(0, 10, 0, 0)
+    titulo.Size = UDim2.new(1, -40, 1, 0)
+    titulo.Position = UDim2.new(0, 15, 0, 0)
     titulo.BackgroundTransparency = 1
-    titulo.Text = "VOLLEYBALL FARM"
-    titulo.TextColor3 = Color3.fromRGB(255, 255, 255)
+    titulo.Text = "VOLLEYBALL FARM v27"
+    titulo.TextColor3 = Color3.fromRGB(230, 230, 250)
     titulo.TextXAlignment = Enum.TextXAlignment.Left
     titulo.Font = Enum.Font.GothamBold
-    titulo.TextSize = 14
+    titulo.TextSize = 12
     titulo.Parent = topBar
 
-    -- Botão Minimizar
+    local statusLabel = Instance.new("TextLabel")
+    statusLabel.Size = UDim2.new(0, 50, 0, 15)
+    statusLabel.Position = UDim2.new(1, -70, 0.5, -7.5)
+    statusLabel.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
+    statusLabel.Text = "LOBBY"
+    statusLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    statusLabel.Font = Enum.Font.GothamBold
+    statusLabel.TextSize = 10
+    statusLabel.Parent = topBar
+    local statusCorner = Instance.new("UICorner")
+    statusCorner.CornerRadius = UDim.new(0, 4)
+    statusCorner.Parent = statusLabel
+
     local btnMin = Instance.new("TextButton")
     btnMin.Size = UDim2.new(0, 20, 0, 20)
     btnMin.Position = UDim2.new(1, -25, 0, 7)
-    btnMin.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
+    btnMin.BackgroundColor3 = Color3.fromRGB(50, 50, 65)
     btnMin.Text = "-"
-    btnMin.TextColor3 = Color3.fromRGB(200, 200, 200)
+    btnMin.TextColor3 = Color3.fromRGB(200, 200, 220)
     btnMin.Font = Enum.Font.GothamBold
     btnMin.TextSize = 14
     btnMin.Parent = topBar
-    
     local minCorner = Instance.new("UICorner")
     minCorner.CornerRadius = UDim.new(0, 4)
     minCorner.Parent = btnMin
 
-    -- Conteúdo
     local content = Instance.new("Frame")
-    content.Size = UDim2.new(1, -20, 1, -45)
-    content.Position = UDim2.new(0, 10, 0, 40)
+    content.Size = UDim2.new(1, -20, 1, -50)
+    content.Position = UDim2.new(0, 10, 0, 42)
     content.BackgroundTransparency = 1
     content.Parent = main
 
@@ -333,29 +351,41 @@ local function criarGUI()
         b.LayoutOrder = ordem
         b.BorderSizePixel = 0
         b.Parent = content
-        
         local c = Instance.new("UICorner")
         c.CornerRadius = UDim.new(0, 6)
         c.Parent = b
-        
         return b
     end
 
-    local btnFarm = criarBotao("FARM COMPLETO", Color3.fromRGB(60, 60, 70), 1)
-    local btnPerseguir = criarBotao("SÓ PERSEGUIR", Color3.fromRGB(60, 60, 70), 2)
-    local btnParar = criarBotao("PARAR TUDO", Color3.fromRGB(80, 40, 40), 3)
+    local btnFarm = criarBotao("FARM COMPLETO", Color3.fromRGB(65, 65, 80), 1)
+    local btnPerseguir = criarBotao("SÓ PERSEGUIR", Color3.fromRGB(65, 65, 80), 2)
+    local btnAutoJoin = criarBotao("AUTO JOIN: OFF", Color3.fromRGB(65, 65, 80), 3)
+    local btnParar = criarBotao("DESLIGAR TUDO", Color3.fromRGB(100, 45, 45), 4)
 
-    -- Lógica de Cores dos Botões
     local function atualizarCores()
         if State.modo == "FARM" then
-            btnFarm.BackgroundColor3 = Color3.fromRGB(0, 150, 80)
-            btnPerseguir.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+            btnFarm.BackgroundColor3 = Color3.fromRGB(0, 160, 90)
+            btnPerseguir.BackgroundColor3 = Color3.fromRGB(65, 65, 80)
         elseif State.modo == "PERSEGUIR" then
-            btnFarm.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-            btnPerseguir.BackgroundColor3 = Color3.fromRGB(50, 100, 200)
+            btnFarm.BackgroundColor3 = Color3.fromRGB(65, 65, 80)
+            btnPerseguir.BackgroundColor3 = Color3.fromRGB(50, 110, 220)
         else
-            btnFarm.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-            btnPerseguir.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+            btnFarm.BackgroundColor3 = Color3.fromRGB(65, 65, 80)
+            btnPerseguir.BackgroundColor3 = Color3.fromRGB(65, 65, 80)
+        end
+        if State.autoJoinAtivo then
+            btnAutoJoin.BackgroundColor3 = Color3.fromRGB(200, 150, 0)
+            btnAutoJoin.Text = "AUTO JOIN: ON"
+        else
+            btnAutoJoin.BackgroundColor3 = Color3.fromRGB(65, 65, 80)
+            btnAutoJoin.Text = "AUTO JOIN: OFF"
+        end
+        if State.emPartida then
+            statusLabel.Text = "EM JOGO"
+            statusLabel.BackgroundColor3 = Color3.fromRGB(0, 150, 80)
+        else
+            statusLabel.Text = "LOBBY"
+            statusLabel.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
         end
     end
 
@@ -363,34 +393,36 @@ local function criarGUI()
         if State.modo == "FARM" then MudarModo("OFF") else MudarModo("FARM") end
         atualizarCores()
     end)
-    
     btnPerseguir.MouseButton1Click:Connect(function()
         if State.modo == "PERSEGUIR" then MudarModo("OFF") else MudarModo("PERSEGUIR") end
         atualizarCores()
     end)
-    
+    btnAutoJoin.MouseButton1Click:Connect(function()
+        State.autoJoinAtivo = not State.autoJoinAtivo
+        if State.autoJoinAtivo and not State.emPartida then task.spawn(tentarAutoJoin) end
+        atualizarCores()
+    end)
     btnParar.MouseButton1Click:Connect(function()
         MudarModo("OFF")
+        State.autoJoinAtivo = false
         atualizarCores()
     end)
 
-    -- Minimizar
     local minimizado = false
     btnMin.MouseButton1Click:Connect(function()
         minimizado = not minimizado
         if minimizado then
             content.Visible = false
-            main.Size = UDim2.new(0, 180, 0, 35)
+            main.Size = UDim2.new(0, 190, 0, 35)
             btnMin.Text = "+"
-            topCorner.CornerRadius = UDim.new(0, 8) -- volta o arredondamento completo
+            topCorner.CornerRadius = UDim.new(0, 10)
         else
             content.Visible = true
-            main.Size = UDim2.new(0, 180, 0, 190)
+            main.Size = UDim2.new(0, 190, 0, 260)
             btnMin.Text = "-"
         end
     end)
 
-    -- Arrastar
     local dragging, dragStart, startPos
     topBar.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -399,13 +431,11 @@ local function criarGUI()
             startPos = main.Position
         end
     end)
-    
     topBar.InputEnded:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = false
         end
     end)
-    
     UserInputService.InputChanged:Connect(function(input)
         if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
             local delta = input.Position - dragStart
@@ -413,14 +443,19 @@ local function criarGUI()
         end
     end)
 
-    return atualizarCores
+    task.spawn(function()
+        while sg.Parent do
+            atualizarCores()
+            task.wait(0.5)
+        end
+    end)
 end
 
-local atualizarCores = criarGUI()
+criarGUI()
 
 _G.AutoFarmV18 = {
-    Stop = function() MudarModo("OFF"); atualizarCores() end,
+    Stop = function() MudarModo("OFF"); State.autoJoinAtivo = false end,
     State = State,
 }
 
-print("[AUTO FARM v24] Interface carregada. Modos: Farm Completo e Só Perseguir.")
+print("[AUTO FARM v27] Lógica de Pontuação adicionada (Spike/Block).")
