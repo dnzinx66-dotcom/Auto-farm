@@ -1,10 +1,8 @@
 --[[
-    AUTO FARM v18 - Volleyball Legends
-    Toggle liga/desliga, resiliência a respawn, cleanup completo.
-    Sem mira. Só movimento + colisão. Clamp na rede.
+    AUTO FARM v19 - Volleyball Legends
+    Prioridade de Bump (sem disparar Set junto), compatível com UI variável.
 ]]
 
--- mata instância anterior se existir
 if _G.AutoFarmV18 and _G.AutoFarmV18.Stop then
     pcall(function() _G.AutoFarmV18.Stop() end)
 end
@@ -72,18 +70,27 @@ local function getBotoes()
     for _, cont in ipairs({bar:FindFirstChild("Mobile"), bar:FindFirstChild("Actions")}) do
         if cont then
             for _, b in ipairs(cont:GetChildren()) do
-                if b:IsA("GuiButton") and b.Visible then out[b.Name] = b end
+                if b:IsA("GuiButton") and b.Visible and b.AbsoluteSize.Magnitude > 0 then
+                    if not out[b.Name] then
+                        out[b.Name] = {}
+                    end
+                    table.insert(out[b.Name], b)
+                end
             end
         end
     end
     return out
 end
 
-local function tap(btn, nome)
-    if not btn then return end
+local function tapLista(lista, nome)
+    if not lista or #lista == 0 then return end
+    local btn = lista[1]
+    if not btn or btn.AbsoluteSize.Magnitude == 0 then return end
+    
     local now = tick()
     if State.lastTap[nome] and now - State.lastTap[nome] < CONFIG.TapCooldown then return end
     State.lastTap[nome] = now
+    
     pcall(function()
         local pos = btn.AbsolutePosition + btn.AbsoluteSize * 0.5
         VirtualUser:CaptureController()
@@ -169,11 +176,23 @@ local function tickAutoFarm()
 
     if distBola <= CONFIG.HitDistance then
         local botoes = getBotoes()
-        if botoes.Bump then tap(botoes.Bump, "Bump") end
-        if botoes.Set then tap(botoes.Set, "Set") end
+        
+        -- Sistema de Prioridade estrito:
+        if botoes.Bump then 
+            tapLista(botoes.Bump, "Bump")
+        elseif botoes.Dive then 
+            tapLista(botoes.Dive, "Dive")
+        elseif botoes.Set then 
+            tapLista(botoes.Set, "Set")
+        end
+        
     elseif aproximando and distBola <= CONFIG.HitDistance * 1.8 then
         local botoes = getBotoes()
-        if botoes.Bump then tap(botoes.Bump, "Bump") end
+        if botoes.Bump then 
+            tapLista(botoes.Bump, "Bump")
+        elseif botoes.Dive then
+            tapLista(botoes.Dive, "Dive")
+        end
     end
 end
 
@@ -263,7 +282,6 @@ local function criarGUI()
         atualizarVisual()
     end)
 
-    -- arrastar pelo botão pequeno
     local drag = Instance.new("TextButton")
     drag.Size = UDim2.new(0, 20, 0, 20)
     drag.Position = UDim2.new(1, -22, 0, 2)
@@ -298,7 +316,6 @@ end
 
 local atualizarVisual = criarGUI()
 
--- atalho tecla K (PC)
 UserInputService.InputBegan:Connect(function(input, processado)
     if processado then return end
     if input.KeyCode == Enum.KeyCode.K then
@@ -317,4 +334,4 @@ _G.AutoFarmV18 = {
     end,
 }
 
-print("[AUTO FARM v18] Carregado. Toggle: botão AF na tela ou tecla K.")
+print("[AUTO FARM v19] Carregado. Bump priorizado.")
