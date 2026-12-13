@@ -1,6 +1,6 @@
 --[[
-    AUTO FARM v19 - Volleyball Legends
-    Prioridade de Bump (sem disparar Set junto), compatível com UI variável.
+    AUTO FARM v20 - Volleyball Legends
+    Correção: usa apenas o container Mobile (celular) pra não clicar no Actions escondido.
 ]]
 
 if _G.AutoFarmV18 and _G.AutoFarmV18.Stop then
@@ -61,36 +61,36 @@ local function getBola()
     return Workspace:FindFirstChild("BallShadowIndicator")
 end
 
-local function getBotoes()
-    local out = {}
+-- Pega o botão CORRETO dependendo do dispositivo
+local function getBotao(nome)
     local gameUI = PG:FindFirstChild("Interface") and PG.Interface:FindFirstChild("Game")
-    if not gameUI then return out end
+    if not gameUI then return nil end
     local bar = gameUI:FindFirstChild("InGameActionsBar")
-    if not bar then return out end
-    for _, cont in ipairs({bar:FindFirstChild("Mobile"), bar:FindFirstChild("Actions")}) do
-        if cont then
-            for _, b in ipairs(cont:GetChildren()) do
-                if b:IsA("GuiButton") and b.Visible and b.AbsoluteSize.Magnitude > 0 then
-                    if not out[b.Name] then
-                        out[b.Name] = {}
-                    end
-                    table.insert(out[b.Name], b)
-                end
-            end
+    if not bar then return nil end
+    
+    -- Se for celular, procura no Mobile. Se não, procura no Actions.
+    local isMobile = UserInputService.TouchEnabled
+    local container = bar:FindFirstChild(isMobile and "Mobile" or "Actions")
+    
+    -- fallback: se não achou o container principal, tenta o outro
+    if not container then
+        container = bar:FindFirstChild("Mobile") or bar:FindFirstChild("Actions")
+    end
+    
+    if container then
+        local b = container:FindFirstChild(nome)
+        if b and b:IsA("GuiButton") and b.Visible and b.AbsoluteSize.Magnitude > 0 then
+            return b
         end
     end
-    return out
+    return nil
 end
 
-local function tapLista(lista, nome)
-    if not lista or #lista == 0 then return end
-    local btn = lista[1]
-    if not btn or btn.AbsoluteSize.Magnitude == 0 then return end
-    
+local function tap(btn, nome)
+    if not btn then return end
     local now = tick()
     if State.lastTap[nome] and now - State.lastTap[nome] < CONFIG.TapCooldown then return end
     State.lastTap[nome] = now
-    
     pcall(function()
         local pos = btn.AbsolutePosition + btn.AbsoluteSize * 0.5
         VirtualUser:CaptureController()
@@ -174,24 +174,24 @@ local function tickAutoFarm()
     local paraMim = (minhaPos - bolaPos).Unit
     local aproximando = bolaVel:Dot(paraMim) > 0
 
+    -- Lógica de prioridade de botões, mas pegando DIRETO do container certo
     if distBola <= CONFIG.HitDistance then
-        local botoes = getBotoes()
+        local bBump = getBotao("Bump")
+        local bDive = getBotao("Dive")
+        local bSet  = getBotao("Set")
         
-        -- Sistema de Prioridade estrito:
-        if botoes.Bump then 
-            tapLista(botoes.Bump, "Bump")
-        elseif botoes.Dive then 
-            tapLista(botoes.Dive, "Dive")
-        elseif botoes.Set then 
-            tapLista(botoes.Set, "Set")
+        if bBump then 
+            tap(bBump, "Bump")
+        elseif bDive then 
+            tap(bDive, "Dive")
+        elseif bSet then 
+            tap(bSet, "Set")
         end
         
     elseif aproximando and distBola <= CONFIG.HitDistance * 1.8 then
-        local botoes = getBotoes()
-        if botoes.Bump then 
-            tapLista(botoes.Bump, "Bump")
-        elseif botoes.Dive then
-            tapLista(botoes.Dive, "Dive")
+        local bBump = getBotao("Bump")
+        if bBump then 
+            tap(bBump, "Bump")
         end
     end
 end
@@ -334,4 +334,4 @@ _G.AutoFarmV18 = {
     end,
 }
 
-print("[AUTO FARM v19] Carregado. Bump priorizado.")
+print("[AUTO FARM v20] Carregado. Container Mobile priorizado.")
